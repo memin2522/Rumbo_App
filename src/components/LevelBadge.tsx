@@ -1,14 +1,10 @@
 import { Chip } from 'react-native-paper';
 
 import type { PerformanceLevel } from '@/features/catalog';
+import { levelColors, type LevelId } from '@/theme';
 
-// Badge colors named in the Guía (p. 33-34): amarillo mostaza (N1),
-// mandarina cálido (N2), rojo coral (N3). Hex values are approximations.
-const LEVEL_COLORS: Record<number, { background: string; text: string }> = {
-  1: { background: '#D4A72C', text: '#2B2200' },
-  2: { background: '#F28C38', text: '#2B1300' },
-  3: { background: '#E9636B', text: '#2D0A0C' },
-};
+// Ordinal of each level code, so colors do not depend on database ids.
+const LEVEL_ORDINAL: Record<PerformanceLevel['code'], LevelId> = { N1: 1, N2: 2, N3: 3 };
 
 interface LevelBadgeProps {
   level: PerformanceLevel | null;
@@ -18,9 +14,9 @@ export function LevelBadge({ level }: LevelBadgeProps) {
   if (!level) {
     return <Chip compact>Sin insignia</Chip>;
   }
-  const colors = LEVEL_COLORS[level.id];
+  const colors = levelColors[LEVEL_ORDINAL[level.code]];
   return (
-    <Chip compact style={{ backgroundColor: colors.background }} textStyle={{ color: colors.text }}>
+    <Chip compact style={{ backgroundColor: colors.solid }} textStyle={{ color: colors.onSolid }}>
       {`${level.code} ${level.name}`}
     </Chip>
   );

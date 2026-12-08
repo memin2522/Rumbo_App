@@ -101,7 +101,14 @@ Run in the Supabase SQL Editor, in this order:
 
 1. `supabase/migrations/20261102180000_initial_schema.sql`
 2. `supabase/migrations/20261102190000_rls_policies.sql`
-3. `supabase/seed.sql`
+3. `supabase/migrations/20261208120000_security_and_fk_indexes.sql`
+4. `supabase/seed.sql`
+
+The first two migrations were reconstructed from the live database on 2026-12-08 (it had been set up through the SQL editor, with no migration history). If you adopt the Supabase CLI against that existing project, mark them as already applied instead of re-running them:
+
+```bash
+npx supabase migration repair --status applied 20261102180000 20261102190000
+```
 
 In Authentication settings, disable public sign-ups: leader accounts are created by an administrator.
 

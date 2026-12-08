@@ -16,15 +16,18 @@ const PHASE_NAMES: Record<PhaseCode, string> = {
   lider: 'Nómada Líder del Sol',
 };
 
-// Phase rules (Guía, p. 36-37), expressed as the minimum number of growth
-// areas at or above each performance level (1 = N1, 2 = N2, 3 = N3).
-// An area at a higher level has already passed the lower ones, so it counts
-// towards them too: "3 en Exploración y 1 en Aplicación" means at least
-// 4 areas at N1 or above, of which at least 1 is at N2 or above.
+// Phase rules from the Cartografía Nómada (2026, p. 28), the most recent
+// official source. The Guía de Dirigente (p. 36-37) differs only for Pionero
+// (3 + 3 instead of 4 + 2); the Cartografía prevails.
+// Rules are expressed as the minimum number of growth areas at or above each
+// performance level (1 = N1, 2 = N2, 3 = N3). An area at a higher level has
+// already passed the lower ones, so it counts towards them too: "3 explorados
+// y 1 aplicado" means at least 4 areas at N1 or above, of which at least 1 is
+// at N2 or above.
 const PHASE_REQUIREMENTS: { code: PhaseCode; minAreas: Record<1 | 2 | 3, number> }[] = [
   { code: 'lider', minAreas: { 1: 6, 2: 6, 3: 6 } },
   { code: 'visionario', minAreas: { 1: 6, 2: 6, 3: 3 } },
-  { code: 'pionero', minAreas: { 1: 6, 2: 3, 3: 0 } },
+  { code: 'pionero', minAreas: { 1: 6, 2: 2, 3: 0 } },
   { code: 'caminante', minAreas: { 1: 4, 2: 1, 3: 0 } },
 ];
 

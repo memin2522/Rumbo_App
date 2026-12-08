@@ -1,12 +1,19 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
+import {
+  Jost_400Regular,
+  Jost_500Medium,
+  Jost_700Bold,
+  useFonts,
+} from '@expo-google-fonts/jost';
+import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useMemo } from 'react';
 import { useColorScheme } from 'react-native';
-import { MD3DarkTheme, MD3LightTheme, PaperProvider, useTheme } from 'react-native-paper';
+import { PaperProvider, useTheme } from 'react-native-paper';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { getNavigationTheme, getPaperTheme } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -40,25 +47,21 @@ function RootNavigator() {
 
 export default function RootLayout() {
   const isDark = useColorScheme() === 'dark';
+  // Loaded at runtime so it also works in Expo Go; the splash screen stays
+  // up until both the fonts and the session are ready.
+  const [fontsLoaded, fontError] = useFonts({ Jost_400Regular, Jost_500Medium, Jost_700Bold });
 
-  // Paper and navigation must share one theme; otherwise screens and
-  // components disagree on background and text colors.
-  const paperTheme = isDark ? MD3DarkTheme : MD3LightTheme;
-  const navigationTheme = useMemo(() => {
-    const base = isDark ? DarkTheme : DefaultTheme;
-    return {
-      ...base,
-      colors: {
-        ...base.colors,
-        primary: paperTheme.colors.primary,
-        background: paperTheme.colors.background,
-        card: paperTheme.colors.elevation.level2,
-        text: paperTheme.colors.onSurface,
-        border: paperTheme.colors.outlineVariant,
-        notification: paperTheme.colors.error,
-      },
-    };
-  }, [isDark, paperTheme]);
+  const paperTheme = getPaperTheme(isDark);
+  const navigationTheme = useMemo(
+    () => getNavigationTheme(paperTheme, isDark),
+    [paperTheme, isDark],
+  );
+
+  // Without fonts, Paper would render text in an unregistered family.
+  // On a load error, fall back to the system font rather than block the app.
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
 
   return (
     <SafeAreaProvider>

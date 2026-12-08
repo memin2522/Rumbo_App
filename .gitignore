@@ -43,3 +43,5 @@ example
 /android
 
 .env
+# theoretical references (large PDFs)
+refs/
