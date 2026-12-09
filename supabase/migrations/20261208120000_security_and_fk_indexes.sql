@@ -1,5 +1,5 @@
 -- Rumbo: fixes reported by the Supabase database linter (2026-12-08).
--- NOT yet applied to the live database.
+-- Applied to the live database on 2026-12-08.
 
 -- 1. current_community_id() is SECURITY DEFINER and lived in the API-exposed
 --    `public` schema, so it was callable at /rest/v1/rpc/current_community_id

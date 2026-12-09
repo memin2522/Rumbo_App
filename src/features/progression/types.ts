@@ -9,6 +9,7 @@ export interface ProgressionRecord {
   recordedAt: string;
   recordedBy: string;
   recordedByName: string;
+  pendingSync: boolean;
 }
 
 export interface NewProgressionRecord {
@@ -29,6 +30,7 @@ export interface BadgeAward {
   awardedAt: string;
   awardedBy: string;
   awardedByName: string;
+  pendingSync: boolean;
 }
 
 export interface NewBadgeAward {
@@ -36,4 +38,12 @@ export interface NewBadgeAward {
   nomadId: string;
   growthAreaId: number;
   performanceLevelId: number;
+}
+
+/** Latest badge per nomad, for phase computation in lists. */
+export interface BadgeLevel {
+  nomadId: string;
+  growthAreaId: number;
+  performanceLevelId: number;
+  awardedAt: string;
 }

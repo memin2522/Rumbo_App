@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Button, HelperText, Text, TextInput } from 'react-native-paper';
+import { Button, HelperText, Text, TextInput, useTheme } from 'react-native-paper';
 
 import type { NomadInput } from '@/features/nomads';
+import { spacing } from '@/theme';
 
 const MAX_NAME_LENGTH = 80;
 
@@ -13,6 +14,7 @@ interface NomadFormProps {
 }
 
 export function NomadForm({ initialValues, submitLabel, onSubmit }: NomadFormProps) {
+  const theme = useTheme();
   const [firstName, setFirstName] = useState(initialValues?.firstName ?? '');
   const [lastName, setLastName] = useState(initialValues?.lastName ?? '');
   const [submitted, setSubmitted] = useState(false);
@@ -41,6 +43,8 @@ export function NomadForm({ initialValues, submitLabel, onSubmit }: NomadFormPro
         onChangeText={setFirstName}
         maxLength={MAX_NAME_LENGTH}
         autoCapitalize="words"
+        autoComplete="off"
+        returnKeyType="next"
         error={submitted && firstNameMissing}
       />
       <HelperText type="error" visible={submitted && firstNameMissing}>
@@ -60,11 +64,18 @@ export function NomadForm({ initialValues, submitLabel, onSubmit }: NomadFormPro
         Ingresa los apellidos.
       </HelperText>
 
-      <Text variant="bodySmall" style={styles.notice}>
-        Registra solo Nómadas inscritos en la ASC. No incluyas otros datos personales.
+      <Text variant="bodySmall" style={[styles.notice, { color: theme.colors.onSurfaceVariant }]}>
+        Registra solo Nómadas inscritos en la ASC. Rumbo guarda únicamente nombres y progresión: no
+        incluyas otros datos personales.
       </Text>
 
-      <Button mode="contained" onPress={handleSubmit} loading={saving} disabled={saving}>
+      <Button
+        mode="contained"
+        onPress={handleSubmit}
+        loading={saving}
+        disabled={saving}
+        contentStyle={styles.submit}
+      >
         {submitLabel}
       </Button>
     </View>
@@ -72,6 +83,7 @@ export function NomadForm({ initialValues, submitLabel, onSubmit }: NomadFormPro
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 4 },
-  notice: { marginBottom: 16, opacity: 0.7 },
+  container: { gap: spacing.xs },
+  notice: { marginBottom: spacing.md },
+  submit: { minHeight: 48 },
 });

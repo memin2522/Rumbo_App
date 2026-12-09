@@ -7,6 +7,7 @@ import { NomadForm } from '@/components/NomadForm';
 import { useAuth } from '@/context/AuthContext';
 import { nomadRepository, type NomadInput } from '@/features/nomads';
 import { getErrorMessage } from '@/lib/errors';
+import { screenPadding } from '@/theme';
 
 export default function NewNomadScreen() {
   const { leader } = useAuth();
@@ -16,8 +17,8 @@ export default function NewNomadScreen() {
     if (!leader) return;
     setError(null);
     try {
-      await nomadRepository.create(leader.communityId, input);
-      router.back();
+      const nomad = await nomadRepository.create(leader.communityId, input);
+      router.replace({ pathname: '/nomads/[id]', params: { id: nomad.id } });
     } catch (e) {
       setError(getErrorMessage(e));
     }
@@ -34,5 +35,5 @@ export default function NewNomadScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16 },
+  container: { padding: screenPadding },
 });

@@ -1,256 +1,394 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import {
-  ActivityIndicator,
   Button,
   Checkbox,
-  Chip,
   HelperText,
+  ProgressBar,
   RadioButton,
-  SegmentedButtons,
+  Surface,
   Text,
   TextInput,
+  TouchableRipple,
+  useTheme,
 } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { catalogRepository, type Catalog } from '@/features/catalog';
+import { RumboBadge } from '@/components/RumboBadge';
+import { ScreenState } from '@/components/ScreenState';
+import { useAuth } from '@/context/AuthContext';
+import { useCatalog } from '@/features/catalog';
+import { useNomad } from '@/features/nomads';
 import { progressionRepository } from '@/features/progression';
 import { getErrorMessage } from '@/lib/errors';
 import { newId } from '@/lib/ids';
+import { levelColors, radius, screenPadding, spacing, type LevelId } from '@/theme';
 
 const MAX_BEHAVIOR_LENGTH = 1000;
 const MAX_OTHER_STRATEGY_LENGTH = 500;
+const STEPS = ['Rumbo', 'Competencia', 'Nivel y comportamiento', 'Estrategias'] as const;
 
 export default function RecordProgressionScreen() {
   const { id: nomadId } = useLocalSearchParams<{ id: string }>();
-  // Generated once per form: a retry after a failure reuses it,
-  // so the record is never duplicated.
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { leader } = useAuth();
+  const catalog = useCatalog();
+  const nomad = useNomad(nomadId);
+  // Generated once per form: a retry reuses it, so the record is never duplicated.
   const [recordId] = useState(newId);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [step, setStep] = useState(0);
   const [areaId, setAreaId] = useState<number | null>(null);
   const [competencyId, setCompetencyId] = useState<number | null>(null);
-  const [levelId, setLevelId] = useState<number | null>(null);
+  const [levelId, setLevelId] = useState<LevelId | null>(null);
   const [behavior, setBehavior] = useState('');
   const [actionIds, setActionIds] = useState<number[]>([]);
   const [otherStrategy, setOtherStrategy] = useState('');
-  const [submitted, setSubmitted] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    catalogRepository
-      .getCatalog()
-      .then(setCatalog)
-      .catch((e: unknown) => setError(getErrorMessage(e)));
-  }, []);
-
-  // Competencies of the selected area, in the order of the Guía.
-  const competencyOptions = useMemo(() => {
-    if (!catalog || areaId === null) return [];
-    return catalog.educationalPriorities
+  const options = useMemo(() => {
+    const c = catalog.data;
+    if (!c || areaId === null) return [];
+    return c.educationalPriorities
       .filter((p) => p.growthAreaId === areaId)
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .flatMap((priority) =>
-        catalog.competencies
-          .filter((c) => c.educationalPriorityId === priority.id)
-          .map((competency) => ({ competency, priorityName: priority.name })),
+        c.competencies
+          .filter((x) => x.educationalPriorityId === priority.id)
+          .map((competency) => ({ competency, priority })),
       );
-  }, [catalog, areaId]);
+  }, [catalog.data, areaId]);
 
-  const selectedCompetency = competencyOptions.find(
-    (o) => o.competency.id === competencyId,
-  )?.competency;
-  const selectedLevel = catalog?.performanceLevels.find((l) => l.id === levelId);
-  const levelActions =
-    catalog && levelId !== null
-      ? catalog.leaderActions.filter((a) => a.performanceLevelId === levelId)
-      : [];
-
-  const competencyMissing = competencyId === null;
-  const levelMissing = levelId === null;
-  const behaviorMissing = behavior.trim().length === 0;
-
-  function selectArea(id: number) {
-    setAreaId(id);
-    setCompetencyId(null);
-  }
-
-  function selectLevel(value: string) {
-    setLevelId(Number(value));
-    // Leader actions belong to a level: changing the level clears them.
-    setActionIds([]);
-  }
-
-  function toggleAction(id: number) {
-    setActionIds((current) =>
-      current.includes(id) ? current.filter((a) => a !== id) : [...current, id],
+  if (!catalog.data || !nomad.data) {
+    return nomad.data === null ? (
+      <ScreenState kind="empty" title="Este Nómada ya no existe" actionLabel="Volver" onAction={() => router.back()} />
+    ) : (
+      <ScreenState kind="loading" />
     );
   }
 
-  async function handleSave() {
-    setSubmitted(true);
-    if (competencyId === null || levelId === null || behaviorMissing) return;
+  const c = catalog.data;
+  const area = c.growthAreas.find((a) => a.id === areaId);
+  const selected = options.find((o) => o.competency.id === competencyId);
+  const level = c.performanceLevels.find((l) => l.id === levelId);
+  const levelActions = levelId ? c.leaderActions.filter((a) => a.performanceLevelId === levelId) : [];
+
+  const stepValid = [
+    areaId !== null,
+    competencyId !== null,
+    levelId !== null && behavior.trim().length > 0,
+    true,
+  ][step];
+
+  function next() {
+    setAttempted(true);
+    if (!stepValid) return;
+    setAttempted(false);
+    setStep((s) => Math.min(s + 1, STEPS.length - 1));
+  }
+
+  function back() {
+    setAttempted(false);
+    if (step === 0) router.back();
+    else setStep((s) => s - 1);
+  }
+
+  async function save() {
+    if (!leader || competencyId === null || levelId === null) return;
     setSaving(true);
     setError(null);
     try {
-      await progressionRepository.createRecord({
-        id: recordId,
-        nomadId,
-        competencyId,
-        performanceLevelId: levelId,
-        observedBehavior: behavior,
-        otherStrategy: otherStrategy.trim() || null,
-        leaderActionIds: actionIds,
-      });
+      await progressionRepository.createRecord(
+        {
+          id: recordId,
+          nomadId,
+          competencyId,
+          performanceLevelId: levelId,
+          observedBehavior: behavior,
+          otherStrategy: otherStrategy.trim() || null,
+          leaderActionIds: actionIds,
+        },
+        leader.id,
+      );
       router.back();
     } catch (e) {
+      // The draft stays on screen so the leader can retry.
       setError(getErrorMessage(e));
     } finally {
       setSaving(false);
     }
   }
 
-  if (!catalog) {
-    return error ? (
-      <View style={styles.container}>
-        <HelperText type="error">{error}</HelperText>
-      </View>
-    ) : (
-      <ActivityIndicator style={styles.loader} />
-    );
-  }
+  const last = step === STEPS.length - 1;
 
   return (
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      {/* 1. Growth area */}
-      <Text variant="titleSmall" style={styles.label}>
-        Área de crecimiento
-      </Text>
-      <View style={styles.chips}>
-        {catalog.growthAreas.map((area) => (
-          <Chip
-            key={area.id}
-            mode="outlined"
-            selected={area.id === areaId}
-            onPress={() => selectArea(area.id)}
-          >
-            {area.name}
-          </Chip>
-        ))}
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Stack.Screen options={{ title: `${nomad.data.firstName} · Registro` }} />
+      <View style={styles.progress}>
+        <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+          {`Paso ${step + 1} de ${STEPS.length} · ${STEPS[step]}`}
+        </Text>
+        <ProgressBar progress={(step + 1) / STEPS.length} style={styles.bar} />
       </View>
 
-      {/* 2. Competency */}
-      {areaId !== null ? (
-        <>
-          <Text variant="titleSmall" style={styles.label}>
-            Competencia
-          </Text>
-          <RadioButton.Group
-            value={competencyId?.toString() ?? ''}
-            onValueChange={(value) => setCompetencyId(Number(value))}
-          >
-            {competencyOptions.map(({ competency, priorityName }) => (
-              <RadioButton.Item
-                key={competency.id}
-                label={priorityName}
-                value={String(competency.id)}
-                style={styles.compactItem}
-              />
-            ))}
-          </RadioButton.Group>
-          {selectedCompetency ? (
-            <Text variant="bodySmall" style={styles.description}>
-              {selectedCompetency.description}
-            </Text>
-          ) : null}
-        </>
-      ) : null}
-      <HelperText type="error" visible={submitted && competencyMissing}>
-        Selecciona el área y la competencia.
-      </HelperText>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {step === 0 ? (
+          <>
+            <Text variant="titleMedium">¿En qué rumbo observaste el avance?</Text>
+            <View style={styles.grid}>
+              {c.growthAreas.map((a) => {
+                const isSelected = a.id === areaId;
+                return (
+                  <Surface
+                    key={a.id}
+                    elevation={isSelected ? 3 : 1}
+                    style={[
+                      styles.tile,
+                      isSelected && { borderColor: theme.colors.primary, backgroundColor: theme.colors.primaryContainer },
+                    ]}
+                  >
+                    <TouchableRipple
+                      style={styles.tileInner}
+                      borderless
+                      onPress={() => {
+                        if (a.id !== areaId) setCompetencyId(null);
+                        setAreaId(a.id);
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={`${a.name}, ${a.symbolicName}`}
+                    >
+                      <View style={styles.tileContent}>
+                        <RumboBadge code={a.code} size="lg" />
+                        <Text variant="titleSmall">{a.name}</Text>
+                        <Text variant="bodySmall" style={styles.center} numberOfLines={2}>
+                          {a.symbolicName}
+                        </Text>
+                      </View>
+                    </TouchableRipple>
+                  </Surface>
+                );
+              })}
+            </View>
+            <HelperText type="error" visible={attempted && areaId === null}>
+              Elige un rumbo para continuar.
+            </HelperText>
+          </>
+        ) : null}
 
-      {/* 3. Performance level */}
-      <Text variant="titleSmall" style={styles.label}>
-        Nivel de desempeño
-      </Text>
-      <SegmentedButtons
-        value={levelId?.toString() ?? ''}
-        onValueChange={selectLevel}
-        buttons={catalog.performanceLevels.map((level) => ({
-          value: String(level.id),
-          label: level.code,
-        }))}
-      />
-      {selectedLevel ? (
-        <Text variant="bodySmall" style={styles.description}>
-          {`${selectedLevel.name} · Papel del adulto: ${selectedLevel.adultRole}`}
-        </Text>
-      ) : null}
-      <HelperText type="error" visible={submitted && levelMissing}>
-        Selecciona el nivel.
-      </HelperText>
+        {step === 1 && area ? (
+          <>
+            <View style={styles.inlineHeader}>
+              <RumboBadge code={area.code} size="sm" />
+              <Text variant="titleMedium">{`${area.symbolicName}: ¿qué competencia?`}</Text>
+            </View>
+            <RadioButton.Group value={competencyId?.toString() ?? ''} onValueChange={(v) => setCompetencyId(Number(v))}>
+              <Surface style={styles.group} elevation={1}>
+                {options.map(({ competency, priority }) => {
+                  const isSelected = competency.id === competencyId;
+                  return (
+                    <TouchableRipple
+                      key={competency.id}
+                      onPress={() => setCompetencyId(competency.id)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                    >
+                      <View style={styles.option}>
+                        <RadioButton.Android value={String(competency.id)} />
+                        <View style={styles.optionText}>
+                          <Text variant="titleSmall">{priority.name}</Text>
+                          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                            {competency.description}
+                          </Text>
+                        </View>
+                      </View>
+                    </TouchableRipple>
+                  );
+                })}
+              </Surface>
+            </RadioButton.Group>
+            <Button
+              mode="text"
+              icon="book-open-variant"
+              onPress={() =>
+                router.push({ pathname: '/competencies/[id]', params: { id: String(competencyId ?? options[0]?.competency.id) } })
+              }
+              disabled={options.length === 0}
+            >
+              Ver oportunidades sugeridas de la Cartografía
+            </Button>
+            <HelperText type="error" visible={attempted && competencyId === null}>
+              Elige la competencia observada.
+            </HelperText>
+          </>
+        ) : null}
 
-      {/* 4. Observed behavior */}
-      <TextInput
-        label="Comportamiento observado"
-        mode="outlined"
-        multiline
-        numberOfLines={4}
-        value={behavior}
-        onChangeText={setBehavior}
-        maxLength={MAX_BEHAVIOR_LENGTH}
-        error={submitted && behaviorMissing}
-      />
-      <HelperText type={submitted && behaviorMissing ? 'error' : 'info'} visible>
-        {submitted && behaviorMissing
-          ? 'Describe el comportamiento observado.'
-          : 'Describe lo observado. No incluyas datos de salud ni otros datos sensibles.'}
-      </HelperText>
+        {step === 2 && selected ? (
+          <>
+            <Text variant="titleMedium">{`${selected.priority.name}: ¿en qué nivel?`}</Text>
+            <View style={styles.levels}>
+              {c.performanceLevels.map((l) => {
+                const ordinal = l.id as LevelId;
+                const colors = levelColors[ordinal];
+                const isSelected = levelId === ordinal;
+                return (
+                  <Surface
+                    key={l.id}
+                    elevation={isSelected ? 3 : 1}
+                    style={[styles.level, { borderLeftColor: colors.solid }, isSelected && { backgroundColor: colors.tint }]}
+                  >
+                    <TouchableRipple
+                      onPress={() => {
+                        if (ordinal !== levelId) setActionIds([]);
+                        setLevelId(ordinal);
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                      accessibilityLabel={`${l.code} ${l.name}, papel del adulto: ${l.adultRole}`}
+                      style={styles.levelInner}
+                    >
+                      <View style={styles.levelContent}>
+                        <Text variant="titleMedium" style={isSelected && { color: colors.onTint }}>
+                          {`${l.code} · ${l.name}`}
+                        </Text>
+                        <Text variant="bodySmall" style={{ color: isSelected ? colors.onTint : theme.colors.onSurfaceVariant }}>
+                          {`Papel del adulto: ${l.adultRole}`}
+                        </Text>
+                      </View>
+                    </TouchableRipple>
+                  </Surface>
+                );
+              })}
+            </View>
+            <HelperText type="error" visible={attempted && levelId === null}>
+              Elige el nivel de desempeño.
+            </HelperText>
 
-      {/* 5. Leader actions */}
-      {levelActions.length > 0 ? (
-        <>
-          <Text variant="titleSmall" style={styles.label}>
-            {`Estrategias aplicadas (${selectedLevel?.adultRole ?? ''})`}
-          </Text>
-          {levelActions.map((action) => (
-            <Checkbox.Item
-              key={action.id}
-              label={action.description}
-              status={actionIds.includes(action.id) ? 'checked' : 'unchecked'}
-              onPress={() => toggleAction(action.id)}
-              style={styles.compactItem}
+            <TextInput
+              label="Comportamiento observado"
+              mode="outlined"
+              multiline
+              numberOfLines={5}
+              value={behavior}
+              onChangeText={setBehavior}
+              maxLength={MAX_BEHAVIOR_LENGTH}
+              error={attempted && behavior.trim().length === 0}
+              style={styles.textArea}
             />
-          ))}
-        </>
-      ) : null}
+            <HelperText type={attempted && behavior.trim().length === 0 ? 'error' : 'info'} visible>
+              {attempted && behavior.trim().length === 0
+                ? 'Describe lo que observaste.'
+                : `Describe hechos observados. No incluyas datos de salud ni otros datos sensibles. ${behavior.length}/${MAX_BEHAVIOR_LENGTH}`}
+            </HelperText>
+          </>
+        ) : null}
 
-      <TextInput
-        label="Otra estrategia (opcional)"
-        mode="outlined"
-        multiline
-        value={otherStrategy}
-        onChangeText={setOtherStrategy}
-        maxLength={MAX_OTHER_STRATEGY_LENGTH}
-        style={styles.otherStrategy}
-      />
+        {step === 3 && level ? (
+          <>
+            <Text variant="titleMedium">{`¿Cómo acompañaste? (${level.adultRole})`}</Text>
+            <Surface style={styles.group} elevation={1}>
+              {levelActions.map((action) => (
+                <Checkbox.Item
+                  key={action.id}
+                  mode="android"
+                  position="leading"
+                  label={action.description}
+                  labelVariant="bodyMedium"
+                  labelStyle={styles.checkboxLabel}
+                  status={actionIds.includes(action.id) ? 'checked' : 'unchecked'}
+                  onPress={() =>
+                    setActionIds((current) =>
+                      current.includes(action.id) ? current.filter((x) => x !== action.id) : [...current, action.id],
+                    )
+                  }
+                />
+              ))}
+            </Surface>
+            <TextInput
+              label="Otra estrategia (opcional)"
+              mode="outlined"
+              multiline
+              value={otherStrategy}
+              onChangeText={setOtherStrategy}
+              maxLength={MAX_OTHER_STRATEGY_LENGTH}
+            />
 
-      <HelperText type="error" visible={error !== null}>
-        {error}
-      </HelperText>
-      <Button mode="contained" onPress={handleSave} loading={saving} disabled={saving}>
-        Guardar registro
-      </Button>
-    </ScrollView>
+            <Surface style={styles.summary} elevation={0}>
+              <Text variant="labelLarge">Resumen</Text>
+              <Text variant="bodyMedium">{`${area?.symbolicName} · ${selected?.priority.name} · ${level.code} ${level.name}`}</Text>
+              <Text variant="bodySmall" numberOfLines={3} style={{ color: theme.colors.onSurfaceVariant }}>
+                {behavior.trim()}
+              </Text>
+            </Surface>
+            <HelperText type="error" visible={error !== null}>
+              {error}
+            </HelperText>
+          </>
+        ) : null}
+      </ScrollView>
+
+      <View
+        style={[
+          styles.footer,
+          { paddingBottom: insets.bottom + spacing.sm, borderTopColor: theme.colors.outlineVariant, backgroundColor: theme.colors.background },
+        ]}
+      >
+        <Button mode="outlined" onPress={back} style={styles.footerButton} contentStyle={styles.footerContent}>
+          {step === 0 ? 'Cancelar' : 'Atrás'}
+        </Button>
+        {last ? (
+          <Button
+            mode="contained"
+            icon="content-save-outline"
+            onPress={save}
+            loading={saving}
+            disabled={saving}
+            style={styles.footerButton}
+            contentStyle={styles.footerContent}
+          >
+            Guardar
+          </Button>
+        ) : (
+          <Button mode="contained" onPress={next} style={styles.footerButton} contentStyle={styles.footerContent}>
+            Siguiente
+          </Button>
+        )}
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 32 },
-  loader: { marginTop: 32 },
-  label: { marginTop: 8, marginBottom: 8 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  compactItem: { paddingVertical: 2 },
-  description: { opacity: 0.7, marginTop: 4 },
-  otherStrategy: { marginTop: 8 },
+  flex: { flex: 1 },
+  progress: { paddingHorizontal: screenPadding, paddingTop: spacing.sm, gap: spacing.xs },
+  bar: { height: 6, borderRadius: radius.full },
+  content: { padding: screenPadding, gap: spacing.md, paddingBottom: spacing.xl },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  tile: { flexBasis: '47%', flexGrow: 1, borderRadius: radius.lg, borderWidth: 2, borderColor: 'transparent' },
+  tileInner: { borderRadius: radius.lg },
+  tileContent: { alignItems: 'center', padding: spacing.md, gap: spacing.xs },
+  center: { textAlign: 'center' },
+  inlineHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  group: { borderRadius: radius.lg, overflow: 'hidden' },
+  option: { flexDirection: 'row', alignItems: 'flex-start', padding: spacing.sm, gap: spacing.xs },
+  optionText: { flex: 1, gap: spacing.xxs, paddingTop: spacing.sm, paddingRight: spacing.sm },
+  levels: { gap: spacing.sm },
+  level: { borderRadius: radius.md, borderLeftWidth: 8, overflow: 'hidden' },
+  levelInner: { padding: spacing.md },
+  levelContent: { gap: spacing.xxs },
+  textArea: { minHeight: 120 },
+  checkboxLabel: { textAlign: 'left' },
+  summary: { padding: spacing.md, borderRadius: radius.md, gap: spacing.xs },
+  footer: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    paddingHorizontal: screenPadding,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  footerButton: { flex: 1 },
+  footerContent: { minHeight: 48 },
 });

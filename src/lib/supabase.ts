@@ -12,9 +12,14 @@ if (!supabaseUrl || !supabaseKey) {
   );
 }
 
+// Same value supabase-js derives by default, made explicit so a sign-out can
+// remove the stored session even when the server cannot be reached.
+export const AUTH_STORAGE_KEY = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`;
+
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
     storage: localStorage,
+    storageKey: AUTH_STORAGE_KEY,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,

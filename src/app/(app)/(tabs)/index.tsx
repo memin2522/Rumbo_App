@@ -1,111 +1,171 @@
-import { router, Stack, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { router } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { FlatList, StyleSheet, View } from 'react-native';
-import {
-  ActivityIndicator,
-  Chip,
-  Divider,
-  FAB,
-  HelperText,
-  IconButton,
-  List,
-  Switch,
-  Text,
-} from 'react-native-paper';
+import { Avatar, Chip, Divider, FAB, Searchbar, Text, TouchableRipple, useTheme } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PendingChip } from '@/components/PendingChip';
+import { PhaseBadge } from '@/components/PhaseBadge';
+import { ScreenState } from '@/components/ScreenState';
 import { useAuth } from '@/context/AuthContext';
-import { nomadRepository, type Nomad } from '@/features/nomads';
-import { getErrorMessage } from '@/lib/errors';
+import { useNomads, type Nomad } from '@/features/nomads';
+import { useCommunityProgress, type Phase } from '@/features/progression';
+import { formatRelativeDay, initials } from '@/lib/format';
+import { scouts, screenPadding, spacing, touchTarget } from '@/theme';
+
+type Filter = 'active' | 'retired' | 'all';
+
+const ASPIRANTE: Phase = { code: 'aspirante', name: 'Aspirante' };
+
+function normalize(text: string): string {
+  return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+}
 
 export default function NomadListScreen() {
-  const { leader, signOut } = useAuth();
-  const [nomads, setNomads] = useState<Nomad[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [showRetired, setShowRetired] = useState(false);
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { leader } = useAuth();
+  const nomads = useNomads();
+  const progress = useCommunityProgress();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<Filter>('active');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      setNomads(await nomadRepository.list());
-    } catch (e) {
-      setError(getErrorMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const counts = useMemo(() => {
+    const list = nomads.data ?? [];
+    const active = list.filter((n) => n.status === 'active').length;
+    return { active, retired: list.length - active, all: list.length };
+  }, [nomads.data]);
 
-  // Reload whenever the screen regains focus (after create/edit/delete).
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
+  const visible = useMemo(() => {
+    const needle = normalize(query.trim());
+    return (nomads.data ?? []).filter(
+      (n) =>
+        (filter === 'all' || n.status === filter) &&
+        (needle === '' || normalize(`${n.firstName} ${n.lastName}`).includes(needle)),
+    );
+  }, [nomads.data, query, filter]);
 
-  const visible = useMemo(
-    () => (showRetired ? nomads : nomads.filter((n) => n.status === 'active')),
-    [nomads, showRetired],
-  );
+  if (nomads.data === undefined) {
+    return nomads.error ? (
+      <ScreenState kind="error" title="No se pudo leer la lista" message="Cierra y vuelve a abrir la app." />
+    ) : (
+      <ScreenState kind="loading" />
+    );
+  }
+
+  const renderItem = ({ item }: { item: Nomad }) => {
+    const phase = progress.data?.phases.get(item.id) ?? ASPIRANTE;
+    const last = progress.data?.lastRecords.get(item.id);
+    const retired = item.status === 'retired';
+    return (
+      <TouchableRipple
+        onPress={() => router.push({ pathname: '/nomads/[id]', params: { id: item.id } })}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.firstName} ${item.lastName}, ${phase.name}${retired ? ', retirado' : ''}`}
+      >
+        <View style={[styles.row, retired && styles.retired]}>
+          {phase.code === 'aspirante' ? (
+            <Avatar.Text size={44} label={initials(item.firstName, item.lastName)} />
+          ) : (
+            <PhaseBadge code={phase.code} size="md" />
+          )}
+          <View style={styles.rowText}>
+            <Text variant="titleMedium" numberOfLines={1}>
+              {`${item.firstName} ${item.lastName}`}
+            </Text>
+            <Text variant="bodySmall" numberOfLines={1} style={{ color: theme.colors.onSurfaceVariant }}>
+              {retired
+                ? 'Retirado'
+                : `${phase.name} · ${last ? `último registro ${formatRelativeDay(last)}` : 'sin registros'}`}
+            </Text>
+          </View>
+          {item.pendingSync ? <PendingChip compact /> : null}
+        </View>
+      </TouchableRipple>
+    );
+  };
+
+  const hasAny = counts.all > 0;
 
   return (
     <View style={styles.container}>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <IconButton icon="logout" accessibilityLabel="Cerrar sesión" onPress={signOut} />
-          ),
-        }}
+      <FlatList
+        data={visible}
+        keyExtractor={(item) => item.id}
+        renderItem={renderItem}
+        ItemSeparatorComponent={() => <Divider style={styles.divider} />}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 96 }]}
+        ListHeaderComponent={
+          <View style={styles.header}>
+            <Text variant="headlineSmall" accessibilityRole="header">
+              {leader?.communityName ?? 'Comunidad'}
+            </Text>
+            {hasAny ? (
+              <>
+                <Searchbar
+                  placeholder="Buscar Nómada"
+                  value={query}
+                  onChangeText={setQuery}
+                  style={styles.search}
+                  inputStyle={styles.searchInput}
+                />
+                <View style={styles.filters}>
+                  {(
+                    [
+                      ['active', `Activos (${counts.active})`],
+                      ['retired', `Retirados (${counts.retired})`],
+                      ['all', `Todos (${counts.all})`],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Chip
+                      key={value}
+                      selected={filter === value}
+                      showSelectedOverlay
+                      onPress={() => setFilter(value)}
+                      accessibilityState={{ selected: filter === value }}
+                    >
+                      {label}
+                    </Chip>
+                  ))}
+                </View>
+              </>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
+          hasAny ? (
+            <ScreenState
+              kind="empty"
+              icon="account-search-outline"
+              title="Sin resultados"
+              message={query ? `Ningún Nómada coincide con “${query}”.` : 'No hay Nómadas en este filtro.'}
+              actionLabel="Limpiar búsqueda"
+              onAction={() => {
+                setQuery('');
+                setFilter('all');
+              }}
+            />
+          ) : (
+            <ScreenState
+              kind="empty"
+              title="Tu comunidad aún no tiene Nómadas"
+              message="Inscribe a los Nómadas de tu comunidad para registrar su progresión por los seis rumbos."
+              actionLabel="Inscribir Nómada"
+              onAction={() => router.push('/nomads/new')}
+            />
+          )
+        }
       />
 
-      <View style={styles.toolbar}>
-        <Text variant="titleMedium">{leader?.communityName}</Text>
-        <View style={styles.switchRow}>
-          <Text variant="bodySmall">Mostrar retirados</Text>
-          <Switch value={showRetired} onValueChange={setShowRetired} />
-        </View>
-      </View>
-      <HelperText type="error" visible={error !== null}>
-        {error}
-      </HelperText>
-
-      {loading && nomads.length === 0 ? (
-        <ActivityIndicator style={styles.loader} />
-      ) : (
-        <FlatList
-          data={visible}
-          keyExtractor={(item) => item.id}
-          ItemSeparatorComponent={Divider}
-          refreshing={loading}
-          onRefresh={load}
-          ListEmptyComponent={
-            <Text style={styles.empty}>No hay Nómadas registrados.</Text>
-          }
-          renderItem={({ item }) => (
-            <List.Item
-              title={`${item.lastName}, ${item.firstName}`}
-              left={(props) => <List.Icon {...props} icon="account" />}
-              right={() =>
-                item.status === 'retired' ? (
-                  <Chip compact style={styles.chip}>
-                    Retirado
-                  </Chip>
-                ) : null
-              }
-              onPress={() =>
-                router.push({ pathname: '/nomads/[id]', params: { id: item.id } })
-              }
-            />
-          )}
-          contentContainerStyle={styles.listContent}
-        />
-      )}
-
       <FAB
-        icon="plus"
+        icon="account-plus"
         label="Inscribir"
-        style={styles.fab}
+        // Yellow call to action, as on scout.org.co.
+        color={scouts.onYellow}
+        style={[styles.fab, { bottom: spacing.md, backgroundColor: scouts.yellow }]}
         onPress={() => router.push('/nomads/new')}
+        accessibilityLabel="Inscribir Nómada"
       />
     </View>
   );
@@ -113,17 +173,21 @@ export default function NomadListScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  toolbar: {
+  listContent: { flexGrow: 1 },
+  header: { paddingHorizontal: screenPadding, paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.md },
+  search: { elevation: 0 },
+  searchInput: { fontFamily: 'Jost_400Regular' },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  row: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    gap: spacing.md,
+    paddingHorizontal: screenPadding,
+    paddingVertical: spacing.md - spacing.xs,
+    minHeight: touchTarget + spacing.md,
   },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  loader: { marginTop: 32 },
-  empty: { textAlign: 'center', marginTop: 32, opacity: 0.7 },
-  chip: { alignSelf: 'center' },
-  listContent: { paddingBottom: 96 },
-  fab: { position: 'absolute', right: 16, bottom: 24 },
+  retired: { opacity: 0.6 },
+  rowText: { flex: 1, gap: spacing.xxs },
+  divider: { marginLeft: screenPadding + 48 + spacing.md },
+  fab: { position: 'absolute', right: screenPadding },
 });

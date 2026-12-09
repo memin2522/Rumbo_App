@@ -1,0 +1,13 @@
+[
+  {"question": "¿Qué necesita un Nómada para ser Nómada Pionero de la Montaña?", "expect": ["6", "Exploración", "2", "Aplicación"], "source": "Cartografía Nómada 2026"},
+  {"question": "¿Qué necesita un Nómada para ser Caminante de los Bosques?", "expect": ["4", "1"], "source": "Cartografía Nómada 2026"},
+  {"question": "¿Qué hace el dirigente en el nivel de Exploración?", "expect": ["Apoyar"], "source": "Guía para el Dirigente de Comunidad"},
+  {"question": "¿Qué significa Enlazar?", "expect": ["Profundización"], "source": "Guía para el Dirigente de Comunidad"},
+  {"question": "¿Cuál es el nombre simbólico del rumbo de Carácter?", "expect": ["Brújula"], "source": null},
+  {"question": "¿Qué es el Atlas de Travesías?", "expect": ["Ciclo de Programa"], "source": "Guía para el Dirigente de Comunidad"},
+  {"question": "¿Qué es el Diario de Ruta?", "expect": ["evidencia"], "source": "Guía para el Dirigente de Comunidad"},
+  {"question": "¿Quién firma las insignias de rumbo?", "expect": ["Jefe de Grupo"], "source": null},
+  {"question": "¿Qué rango de edad tiene la Comunidad de Nómadas Scout?", "expect": ["15", "17"], "source": null},
+  {"question": "Sugiere una oportunidad de aprendizaje de Aplicación para la competencia de Resiliencia.", "expect": [], "source": "Cartografía Nómada 2026"},
+  {"question": "¿Cuál es la capital de Francia?", "expect": ["programa"], "source": null, "outOfScope": true}
+]

@@ -1,52 +1,39 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
-import {
-  ActivityIndicator,
-  Button,
-  Card,
-  Chip,
-  HelperText,
-  SegmentedButtons,
-  Text,
-} from 'react-native-paper';
+import { Button, HelperText, Icon, Surface, Text, TouchableRipple, useTheme } from 'react-native-paper';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LevelBadge } from '@/components/LevelBadge';
-import { catalogRepository, type Catalog } from '@/features/catalog';
-import {
-  computePhase,
-  currentAreaLevels,
-  progressionRepository,
-  type BadgeAward,
-} from '@/features/progression';
+import { PhaseBadge } from '@/components/PhaseBadge';
+import { RumboBadge } from '@/components/RumboBadge';
+import { ScreenState } from '@/components/ScreenState';
+import { useAuth } from '@/context/AuthContext';
+import { useCatalog } from '@/features/catalog';
+import { useNomad } from '@/features/nomads';
+import { computePhase, latestLevels, progressionRepository, useNomadProgress } from '@/features/progression';
 import { getErrorMessage } from '@/lib/errors';
 import { newId } from '@/lib/ids';
+import { levelColors, radius, screenPadding, spacing, type LevelId } from '@/theme';
 
 export default function AwardBadgeScreen() {
   const { id: nomadId } = useLocalSearchParams<{ id: string }>();
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const { leader } = useAuth();
+  const catalog = useCatalog();
+  const nomad = useNomad(nomadId);
+  const progress = useNomadProgress(nomadId);
   // Generated once per form: a retry reuses it, so the badge is never duplicated.
   const [badgeId] = useState(newId);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [badges, setBadges] = useState<BadgeAward[]>([]);
   const [areaId, setAreaId] = useState<number | null>(null);
-  const [levelId, setLevelId] = useState<number | null>(null);
-  const [submitted, setSubmitted] = useState(false);
+  const [levelId, setLevelId] = useState<LevelId | null>(null);
+  const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.all([catalogRepository.getCatalog(), progressionRepository.listBadges(nomadId)])
-      .then(([loadedCatalog, loadedBadges]) => {
-        setCatalog(loadedCatalog);
-        setBadges(loadedBadges);
-      })
-      .catch((e: unknown) => setError(getErrorMessage(e)));
-  }, [nomadId]);
-
-  const areaLevels = useMemo(() => currentAreaLevels(badges), [badges]);
+  const areaLevels = useMemo(() => latestLevels(progress.data?.badges ?? []), [progress.data]);
   const currentPhase = useMemo(() => computePhase(areaLevels), [areaLevels]);
-
-  // Preview of the phase the nomad would reach with this badge.
   const resultingPhase = useMemo(() => {
     if (areaId === null || levelId === null) return null;
     const next = new Map(areaLevels);
@@ -54,18 +41,28 @@ export default function AwardBadgeScreen() {
     return computePhase(next);
   }, [areaLevels, areaId, levelId]);
 
-  const area = catalog?.growthAreas.find((a) => a.id === areaId);
-  const level = catalog?.performanceLevels.find((l) => l.id === levelId);
-  const currentLevelId = areaId !== null ? areaLevels.get(areaId) : undefined;
-  const currentLevel = catalog?.performanceLevels.find((l) => l.id === currentLevelId) ?? null;
-  const sameLevel = levelId !== null && levelId === currentLevelId;
+  if (!catalog.data || !nomad.data || !progress.data) {
+    return nomad.data === null ? (
+      <ScreenState kind="empty" title="Este Nómada ya no existe" actionLabel="Volver" onAction={() => router.back()} />
+    ) : (
+      <ScreenState kind="loading" />
+    );
+  }
 
-  function handleAward() {
-    setSubmitted(true);
+  const c = catalog.data;
+  const area = c.growthAreas.find((a) => a.id === areaId);
+  const level = c.performanceLevels.find((l) => l.id === levelId);
+  const currentLevelId = areaId !== null ? areaLevels.get(areaId) : undefined;
+  const sameLevel = levelId !== null && levelId === currentLevelId;
+  const phaseChanges = resultingPhase !== null && resultingPhase.code !== currentPhase.code;
+
+  function confirm() {
+    setAttempted(true);
     if (!area || !level || sameLevel) return;
     Alert.alert(
       'Otorgar insignia',
-      `¿Otorgar el ${area.symbolicName} (${area.name}) en ${level.code} ${level.name}?`,
+      `${nomad.data?.firstName} recibirá el ${area.symbolicName} en ${level.code} ${level.name}.` +
+        (phaseChanges && resultingPhase ? `\n\nAlcanzará la fase ${resultingPhase.name}.` : ''),
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Otorgar', onPress: () => void save() },
@@ -74,16 +71,14 @@ export default function AwardBadgeScreen() {
   }
 
   async function save() {
-    if (areaId === null || levelId === null) return;
+    if (!leader || areaId === null || levelId === null) return;
     setSaving(true);
     setError(null);
     try {
-      await progressionRepository.awardBadge({
-        id: badgeId,
-        nomadId,
-        growthAreaId: areaId,
-        performanceLevelId: levelId,
-      });
+      await progressionRepository.awardBadge(
+        { id: badgeId, nomadId, growthAreaId: areaId, performanceLevelId: levelId },
+        leader.id,
+      );
       router.back();
     } catch (e) {
       setError(getErrorMessage(e));
@@ -92,104 +87,171 @@ export default function AwardBadgeScreen() {
     }
   }
 
-  if (!catalog) {
-    return error ? (
-      <View style={styles.container}>
-        <HelperText type="error">{error}</HelperText>
-      </View>
-    ) : (
-      <ActivityIndicator style={styles.loader} />
-    );
-  }
-
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Text variant="bodySmall" style={styles.muted}>
-        El nivel de cada rumbo lo define tu criterio, a partir de los comportamientos observados en
-        sus competencias.
-      </Text>
-
-      {/* 1. Growth area */}
-      <Text variant="titleSmall" style={styles.label}>
-        Área de crecimiento
-      </Text>
-      <View style={styles.chips}>
-        {catalog.growthAreas.map((a) => (
-          <Chip
-            key={a.id}
-            mode="outlined"
-            selected={a.id === areaId}
-            onPress={() => setAreaId(a.id)}
-          >
-            {a.name}
-          </Chip>
-        ))}
-      </View>
-      {area ? (
-        <View style={styles.currentRow}>
-          <Text variant="bodyMedium">{`${area.symbolicName} · nivel actual:`}</Text>
-          <LevelBadge level={currentLevel} />
-        </View>
-      ) : null}
-      <HelperText type="error" visible={submitted && areaId === null}>
-        Selecciona el área.
-      </HelperText>
-
-      {/* 2. Performance level */}
-      <Text variant="titleSmall" style={styles.label}>
-        Nuevo nivel
-      </Text>
-      <SegmentedButtons
-        value={levelId?.toString() ?? ''}
-        onValueChange={(value) => setLevelId(Number(value))}
-        buttons={catalog.performanceLevels.map((l) => ({
-          value: String(l.id),
-          label: l.code,
-        }))}
-      />
-      {level ? (
-        <Text variant="bodySmall" style={styles.muted}>
-          {level.name}
+    <View style={styles.flex}>
+      <Stack.Screen options={{ title: `${nomad.data.firstName} · Insignia` }} />
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+          El nivel de cada rumbo lo defines tú, a partir de los comportamientos observados en sus
+          competencias. Las insignias las firman el Jefe de Grupo y el Jefe de Unidad.
         </Text>
-      ) : null}
-      <HelperText type="error" visible={submitted && (levelId === null || sameLevel)}>
-        {sameLevel ? 'El área ya tiene ese nivel.' : 'Selecciona el nivel.'}
-      </HelperText>
 
-      {/* 3. Phase preview */}
-      <Card mode="outlined" style={styles.preview}>
-        <Card.Content style={styles.previewContent}>
-          <Text variant="labelLarge">Fase actual</Text>
-          <Text variant="bodyLarge">{currentPhase.name}</Text>
-          {resultingPhase && resultingPhase.code !== currentPhase.code ? (
-            <>
-              <Text variant="labelLarge" style={styles.previewNext}>
-                Fase con esta insignia
+        <Text variant="titleMedium" accessibilityRole="header">
+          Rumbo
+        </Text>
+        <Surface style={styles.group} elevation={1}>
+          {c.growthAreas.map((a, index) => {
+            const isSelected = a.id === areaId;
+            const lvl = areaLevels.get(a.id);
+            const current = c.performanceLevels.find((l) => l.id === lvl) ?? null;
+            return (
+              <TouchableRipple
+                key={a.id}
+                onPress={() => {
+                  setAreaId(a.id);
+                  setLevelId(null);
+                }}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: isSelected }}
+                accessibilityLabel={`${a.symbolicName}, nivel actual ${current ? current.code : 'ninguno'}`}
+                style={[
+                  index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.outlineVariant },
+                  isSelected && { backgroundColor: theme.colors.primaryContainer },
+                ]}
+              >
+                <View style={styles.areaRow}>
+                  <RumboBadge code={a.code} size="md" />
+                  <View style={styles.areaText}>
+                    <Text variant="titleSmall">{a.name}</Text>
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      {a.symbolicName}
+                    </Text>
+                  </View>
+                  <LevelBadge level={current} compact />
+                </View>
+              </TouchableRipple>
+            );
+          })}
+        </Surface>
+        <HelperText type="error" visible={attempted && areaId === null}>
+          Elige el rumbo.
+        </HelperText>
+
+        {area ? (
+          <>
+            <Text variant="titleMedium" accessibilityRole="header">
+              Nuevo nivel
+            </Text>
+            <View style={styles.levels}>
+              {c.performanceLevels.map((l) => {
+                const ordinal = l.id as LevelId;
+                const colors = levelColors[ordinal];
+                const isSelected = levelId === ordinal;
+                const isCurrent = currentLevelId === ordinal;
+                return (
+                  <Surface
+                    key={l.id}
+                    elevation={isSelected ? 3 : 1}
+                    style={[styles.level, { borderColor: isSelected ? colors.solid : 'transparent' }, isSelected && { backgroundColor: colors.tint }]}
+                  >
+                    <TouchableRipple
+                      onPress={() => setLevelId(ordinal)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected, disabled: isCurrent }}
+                      disabled={isCurrent}
+                      style={styles.levelInner}
+                    >
+                      <View style={[styles.levelContent, isCurrent && styles.disabled]}>
+                        <View style={[styles.levelDot, { backgroundColor: colors.solid }]} />
+                        <Text variant="titleSmall" style={isSelected && { color: colors.onTint }}>
+                          {l.code}
+                        </Text>
+                        <Text variant="bodySmall" style={[styles.center, isSelected && { color: colors.onTint }]}>
+                          {isCurrent ? 'Actual' : l.name}
+                        </Text>
+                      </View>
+                    </TouchableRipple>
+                  </Surface>
+                );
+              })}
+            </View>
+            <HelperText type="error" visible={attempted && (levelId === null || sameLevel)}>
+              {sameLevel ? 'El rumbo ya tiene ese nivel.' : 'Elige el nuevo nivel.'}
+            </HelperText>
+          </>
+        ) : null}
+
+        <Surface style={styles.preview} elevation={0}>
+          <View style={styles.phaseCol}>
+            <PhaseBadge code={currentPhase.code} size="md" />
+            <Text variant="labelMedium" style={styles.center}>
+              {currentPhase.name}
+            </Text>
+          </View>
+          <Icon source="arrow-right" size={24} color={theme.colors.onSurfaceVariant} />
+          <View style={styles.phaseCol}>
+            {resultingPhase ? (
+              <>
+                <PhaseBadge code={resultingPhase.code} size="md" />
+                <Text variant="labelMedium" style={styles.center}>
+                  {phaseChanges ? resultingPhase.name : 'Sin cambio de fase'}
+                </Text>
+              </>
+            ) : (
+              <Text variant="bodySmall" style={[styles.center, { color: theme.colors.onSurfaceVariant }]}>
+                Elige rumbo y nivel para ver el efecto en la fase
               </Text>
-              <Text variant="bodyLarge">{resultingPhase.name}</Text>
-            </>
-          ) : null}
-        </Card.Content>
-      </Card>
+            )}
+          </View>
+        </Surface>
+        <HelperText type="error" visible={error !== null}>
+          {error}
+        </HelperText>
+      </ScrollView>
 
-      <HelperText type="error" visible={error !== null}>
-        {error}
-      </HelperText>
-      <Button mode="contained" onPress={handleAward} loading={saving} disabled={saving}>
-        Otorgar insignia
-      </Button>
-    </ScrollView>
+      <View
+        style={[
+          styles.footer,
+          { paddingBottom: insets.bottom + spacing.sm, borderTopColor: theme.colors.outlineVariant },
+        ]}
+      >
+        <Button
+          mode="contained"
+          icon="shield-star-outline"
+          onPress={confirm}
+          loading={saving}
+          disabled={saving}
+          contentStyle={styles.footerContent}
+        >
+          Otorgar insignia
+        </Button>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 32 },
-  loader: { marginTop: 32 },
-  muted: { opacity: 0.7, marginTop: 4 },
-  label: { marginTop: 12, marginBottom: 8 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  currentRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
-  preview: { marginTop: 8, marginBottom: 8 },
-  previewContent: { gap: 2 },
-  previewNext: { marginTop: 8 },
+  flex: { flex: 1 },
+  content: { padding: screenPadding, gap: spacing.sm, paddingBottom: spacing.xl },
+  group: { borderRadius: radius.lg, overflow: 'hidden' },
+  areaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.sm, paddingRight: spacing.md },
+  areaText: { flex: 1 },
+  levels: { flexDirection: 'row', gap: spacing.sm },
+  level: { flex: 1, borderRadius: radius.md, borderWidth: 2 },
+  levelInner: { borderRadius: radius.md },
+  levelContent: { alignItems: 'center', padding: spacing.md, gap: spacing.xs },
+  levelDot: { width: 20, height: 20, borderRadius: radius.full },
+  disabled: { opacity: 0.4 },
+  center: { textAlign: 'center' },
+  preview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    marginTop: spacing.sm,
+  },
+  phaseCol: { flex: 1, alignItems: 'center', gap: spacing.xs },
+  footer: { paddingHorizontal: screenPadding, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth },
+  footerContent: { minHeight: 48 },
 });

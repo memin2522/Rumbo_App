@@ -7,13 +7,15 @@ import {
 import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useMemo } from 'react';
-import { useColorScheme } from 'react-native';
+import { NavigationBar } from 'expo-navigation-bar';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 import { PaperProvider, useTheme } from 'react-native-paper';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
-import { getNavigationTheme, getPaperTheme } from '@/theme';
+import { SyncProvider } from '@/features/sync/SyncContext';
+import { navigationTheme, paperTheme } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -46,16 +48,9 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
-  const isDark = useColorScheme() === 'dark';
   // Loaded at runtime so it also works in Expo Go; the splash screen stays
   // up until both the fonts and the session are ready.
   const [fontsLoaded, fontError] = useFonts({ Jost_400Regular, Jost_500Medium, Jost_700Bold });
-
-  const paperTheme = getPaperTheme(isDark);
-  const navigationTheme = useMemo(
-    () => getNavigationTheme(paperTheme, isDark),
-    [paperTheme, isDark],
-  );
 
   // Without fonts, Paper would render text in an unregistered family.
   // On a load error, fall back to the system font rather than block the app.
@@ -68,7 +63,12 @@ export default function RootLayout() {
       <PaperProvider theme={paperTheme}>
         <ThemeProvider value={navigationTheme}>
           <AuthProvider>
-            <RootNavigator />
+            <SyncProvider>
+              {/* Light system icons over the purple bars and the blue sign-in screen. */}
+              <StatusBar style="light" />
+              <NavigationBar style="light" />
+              <RootNavigator />
+            </SyncProvider>
           </AuthProvider>
         </ThemeProvider>
       </PaperProvider>

@@ -1,148 +1,105 @@
-import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import {
-    ActivityIndicator,
-    Button,
-    Card,
-    Chip,
-    Divider,
-    HelperText,
-    IconButton,
-    Text,
-} from 'react-native-paper';
+import { Button, Divider, IconButton, Surface, Text, useTheme } from 'react-native-paper';
 
 import { LevelBadge } from '@/components/LevelBadge';
-import { catalogRepository, type Catalog } from '@/features/catalog';
-import { nomadRepository, type Nomad } from '@/features/nomads';
-import {
-    computePhase,
-    currentAreaLevels,
-    progressionRepository,
-    type BadgeAward,
-    type ProgressionRecord,
-} from '@/features/progression';
-import { getErrorMessage } from '@/lib/errors';
-
-interface ProfileData {
-  nomad: Nomad;
-  catalog: Catalog;
-  records: ProgressionRecord[];
-  badges: BadgeAward[];
-}
+import { PendingChip } from '@/components/PendingChip';
+import { PhaseCard } from '@/components/PhaseCard';
+import { RumboBadge } from '@/components/RumboBadge';
+import { ScreenState } from '@/components/ScreenState';
+import { useCatalog } from '@/features/catalog';
+import { useNomad } from '@/features/nomads';
+import { latestLevels, nextPhaseProgress, useNomadProgress } from '@/features/progression';
+import { formatDate, formatRelativeDay } from '@/lib/format';
+import { radius, screenPadding, spacing } from '@/theme';
 
 export default function NomadProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [data, setData] = useState<ProfileData | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const theme = useTheme();
+  const nomad = useNomad(id);
+  const catalog = useCatalog();
+  const progress = useNomadProgress(id);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [nomad, catalog, records, badges] = await Promise.all([
-        nomadRepository.getById(id),
-        catalogRepository.getCatalog(),
-        progressionRepository.listRecords(id),
-        progressionRepository.listBadges(id),
-      ]);
-      if (!nomad) {
-        setNotFound(true);
-        setData(null);
-        return;
-      }
-      setData({ nomad, catalog, records, badges });
-    } catch (e) {
-      setError(getErrorMessage(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [id]);
-
-  // Reload after recording progression, awarding a badge or editing.
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
-
-  // Derived view: catalog lookups, current level per area and phase.
   const view = useMemo(() => {
-    if (!data) return null;
-    const { catalog } = data;
-    const areaLevels = currentAreaLevels(data.badges);
+    if (!catalog.data || !progress.data) return null;
+    const areaLevels = latestLevels(progress.data.badges);
+    const c = catalog.data;
     return {
-      phase: computePhase(areaLevels),
       areaLevels,
-      areaById: new Map(catalog.growthAreas.map((a) => [a.id, a])),
-      levelById: new Map(catalog.performanceLevels.map((l) => [l.id, l])),
-      priorityById: new Map(catalog.educationalPriorities.map((p) => [p.id, p])),
-      competencyById: new Map(catalog.competencies.map((c) => [c.id, c])),
-      actionById: new Map(catalog.leaderActions.map((a) => [a.id, a])),
+      phase: nextPhaseProgress(areaLevels),
+      levelById: new Map(c.performanceLevels.map((l) => [l.id, l])),
+      areaById: new Map(c.growthAreas.map((a) => [a.id, a])),
+      priorityById: new Map(c.educationalPriorities.map((p) => [p.id, p])),
+      competencyById: new Map(c.competencies.map((x) => [x.id, x])),
+      actionById: new Map(c.leaderActions.map((a) => [a.id, a])),
     };
-  }, [data]);
+  }, [catalog.data, progress.data]);
 
-  if (loading && !data) {
-    return <ActivityIndicator style={styles.loader} />;
-  }
-
-  if (notFound || !data || !view) {
+  if (nomad.data === null) {
     return (
-      <View style={styles.container}>
-        <Text>{notFound ? 'No se encontró el Nómada.' : 'No se pudo cargar la ficha.'}</Text>
-        <HelperText type="error" visible={error !== null}>
-          {error}
-        </HelperText>
-      </View>
+      <ScreenState
+        kind="empty"
+        icon="account-off-outline"
+        title="Este Nómada ya no existe"
+        message="Pudo haber sido eliminado en este u otro dispositivo."
+        actionLabel="Volver a la lista"
+        onAction={() => router.dismissTo('/')}
+      />
     );
   }
+  if (!nomad.data || !view || !catalog.data || !progress.data) {
+    return <ScreenState kind="loading" />;
+  }
 
-  const { nomad, catalog, records } = data;
-  const isActive = nomad.status === 'active';
+  const n = nomad.data;
+  const isActive = n.status === 'active';
+  const { records, badges } = progress.data;
+  const latestBadgeByArea = new Map<number, (typeof badges)[number]>();
+  for (const b of badges) if (!latestBadgeByArea.has(b.growthAreaId)) latestBadgeByArea.set(b.growthAreaId, b);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Stack.Screen
         options={{
-          title: `${nomad.firstName} ${nomad.lastName}`,
           headerRight: () => (
             <IconButton
-              icon="pencil"
-              accessibilityLabel="Editar datos"
+              icon="pencil-outline"
+              accessibilityLabel="Editar datos del Nómada"
               onPress={() => router.push({ pathname: '/nomads/[id]/edit', params: { id } })}
             />
           ),
         }}
       />
 
-      <HelperText type="error" visible={error !== null}>
-        {error}
-      </HelperText>
+      <View style={styles.titleBlock}>
+        <Text variant="headlineMedium" accessibilityRole="header">
+          {`${n.firstName} ${n.lastName}`}
+        </Text>
+        <View style={styles.meta}>
+          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+            {isActive ? `Inscrito el ${formatDate(n.createdAt)}` : `Retirado el ${formatDate(n.retiredAt ?? n.updatedAt)}`}
+          </Text>
+          {n.pendingSync ? <PendingChip /> : null}
+        </View>
+      </View>
 
-      {/* Phase */}
-      <Card mode="outlined" style={styles.section}>
-        <Card.Content style={styles.phase}>
-          <Text variant="labelLarge">Fase de progresión</Text>
-          <Text variant="titleLarge">{view.phase.name}</Text>
-          {!isActive ? <Chip compact style={styles.retired}>Retirado</Chip> : null}
-        </Card.Content>
-      </Card>
+      <PhaseCard progress={view.phase} retired={!isActive} />
 
-      {/* Actions */}
       {isActive ? (
         <View style={styles.actions}>
           <Button
             mode="contained"
-            icon="clipboard-text"
+            icon="clipboard-text-outline"
+            contentStyle={styles.actionContent}
             onPress={() => router.push({ pathname: '/nomads/[id]/record', params: { id } })}
           >
             Registrar progresión
           </Button>
           <Button
-            mode="outlined"
-            icon="shield-star"
+            mode="contained-tonal"
+            icon="shield-star-outline"
+            contentStyle={styles.actionContent}
             onPress={() => router.push({ pathname: '/nomads/[id]/badge', params: { id } })}
           >
             Otorgar insignia de rumbo
@@ -150,99 +107,111 @@ export default function NomadProfileScreen() {
         </View>
       ) : null}
 
-      {/* Growth areas */}
-      <Text variant="titleMedium" style={styles.heading}>
+      <Text variant="titleMedium" style={styles.sectionTitle} accessibilityRole="header">
         Rumbos
       </Text>
-      <Card mode="outlined" style={styles.section}>
-        {catalog.growthAreas.map((area, index) => {
+      <View style={styles.grid}>
+        {catalog.data.growthAreas.map((area) => {
           const levelId = view.areaLevels.get(area.id);
+          const level = levelId ? (view.levelById.get(levelId) ?? null) : null;
+          const badge = latestBadgeByArea.get(area.id);
           return (
-            <View key={area.id}>
-              {index > 0 ? <Divider /> : null}
-              <View style={styles.areaRow}>
-                <View style={styles.areaText}>
-                  <Text variant="bodyLarge">{area.name}</Text>
-                  <Text variant="bodySmall" style={styles.muted}>
-                    {area.symbolicName}
-                  </Text>
-                </View>
-                <LevelBadge level={levelId ? (view.levelById.get(levelId) ?? null) : null} />
-              </View>
-            </View>
+            <Surface
+              key={area.id}
+              style={[styles.tile, !level && { opacity: 0.75 }]}
+              elevation={1}
+              accessible
+              accessibilityLabel={`${area.symbolicName}, ${level ? `${level.code} ${level.name}` : 'sin insignia'}`}
+            >
+              <RumboBadge code={area.code} size="md" />
+              <Text variant="titleSmall" numberOfLines={1}>
+                {area.name}
+              </Text>
+              <LevelBadge level={level} compact />
+              {badge ? (
+                <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                  {formatRelativeDay(badge.awardedAt)}
+                </Text>
+              ) : null}
+            </Surface>
           );
         })}
-      </Card>
+      </View>
 
-      {/* History */}
-      <Text variant="titleMedium" style={styles.heading}>
-        Historial de progresión
+      <Text variant="titleMedium" style={styles.sectionTitle} accessibilityRole="header">
+        {`Historial de progresión (${records.length})`}
       </Text>
       {records.length === 0 ? (
-        <Text style={styles.muted}>Aún no hay registros.</Text>
+        <Surface style={styles.emptyHistory} elevation={0}>
+          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+            {isActive
+              ? 'Aún no hay registros. Cuando observes un comportamiento ligado a una competencia, regístralo aquí.'
+              : 'No hay registros.'}
+          </Text>
+        </Surface>
       ) : (
-        records.map((record) => {
-          const competency = view.competencyById.get(record.competencyId);
-          const priority = competency
-            ? view.priorityById.get(competency.educationalPriorityId)
-            : undefined;
-          const area = priority ? view.areaById.get(priority.growthAreaId) : undefined;
-          const level = view.levelById.get(record.performanceLevelId) ?? null;
-          const strategies = record.leaderActionIds
-            .map((actionId) => view.actionById.get(actionId)?.description)
-            .filter((d): d is string => d !== undefined);
-
-          return (
-            <Card key={record.id} mode="outlined" style={styles.record}>
-              <Card.Content style={styles.recordContent}>
-                <View style={styles.recordHeader}>
-                  <View style={styles.areaText}>
-                    <Text variant="titleSmall">{priority?.name ?? 'Competencia'}</Text>
-                    <Text variant="bodySmall" style={styles.muted}>
-                      {area?.name}
-                    </Text>
+        <Surface style={styles.history} elevation={1}>
+          {records.map((record, index) => {
+            const competency = view.competencyById.get(record.competencyId);
+            const priority = competency ? view.priorityById.get(competency.educationalPriorityId) : undefined;
+            const area = priority ? view.areaById.get(priority.growthAreaId) : undefined;
+            const level = view.levelById.get(record.performanceLevelId) ?? null;
+            const strategies = [
+              ...record.leaderActionIds
+                .map((actionId) => view.actionById.get(actionId)?.description)
+                .filter((d): d is string => d !== undefined),
+              ...(record.otherStrategy ? [record.otherStrategy] : []),
+            ];
+            return (
+              <View key={record.id}>
+                {index > 0 ? <Divider /> : null}
+                <View style={styles.record}>
+                  <View style={styles.recordHeader}>
+                    {area ? <RumboBadge code={area.code} size="sm" /> : null}
+                    <View style={styles.recordTitle}>
+                      <Text variant="titleSmall">{priority?.name ?? 'Competencia'}</Text>
+                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                        {`${area?.name ?? ''} · ${formatRelativeDay(record.recordedAt)}${record.recordedByName ? ` · ${record.recordedByName}` : ''}`}
+                      </Text>
+                    </View>
+                    <LevelBadge level={level} compact />
                   </View>
-                  <LevelBadge level={level} />
+                  <Text variant="bodyMedium">{record.observedBehavior}</Text>
+                  {strategies.length > 0 ? (
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      {`Estrategias: ${strategies.join(' · ')}`}
+                    </Text>
+                  ) : null}
+                  {record.pendingSync ? <PendingChip /> : null}
                 </View>
-                <Text variant="bodyMedium">{record.observedBehavior}</Text>
-                {strategies.length > 0 || record.otherStrategy ? (
-                  <Text variant="bodySmall" style={styles.muted}>
-                    {'Estrategias: ' +
-                      [...strategies, ...(record.otherStrategy ? [record.otherStrategy] : [])].join(
-                        '; ',
-                      )}
-                  </Text>
-                ) : null}
-                <Text variant="bodySmall" style={styles.muted}>
-                  {`${new Date(record.recordedAt).toLocaleDateString('es-CO')} · ${record.recordedByName}`}
-                </Text>
-              </Card.Content>
-            </Card>
-          );
-        })
+              </View>
+            );
+          })}
+        </Surface>
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16, paddingBottom: 32 },
-  loader: { marginTop: 32 },
-  section: { marginBottom: 16 },
-  phase: { gap: 4 },
-  retired: { alignSelf: 'flex-start', marginTop: 8 },
-  actions: { gap: 8, marginBottom: 16 },
-  heading: { marginBottom: 8 },
-  areaRow: {
-    flexDirection: 'row',
+  container: { padding: screenPadding, paddingBottom: spacing.xxl, gap: spacing.md },
+  titleBlock: { gap: spacing.xs },
+  meta: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
+  actions: { gap: spacing.sm },
+  actionContent: { minHeight: 48 },
+  sectionTitle: { marginTop: spacing.sm },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  tile: {
+    flexBasis: '31%',
+    flexGrow: 1,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 12,
-    gap: 12,
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: radius.md,
   },
-  areaText: { flex: 1 },
-  muted: { opacity: 0.7 },
-  record: { marginBottom: 8 },
-  recordContent: { gap: 6 },
-  recordHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  emptyHistory: { padding: spacing.md, borderRadius: radius.md },
+  history: { borderRadius: radius.lg, overflow: 'hidden' },
+  record: { padding: spacing.md, gap: spacing.sm },
+  recordHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  recordTitle: { flex: 1 },
 });

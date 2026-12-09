@@ -1,14 +1,15 @@
-import { DarkTheme, DefaultTheme, type Theme } from '@react-navigation/native';
+import { DefaultTheme, type Theme } from '@react-navigation/native';
 import {
   configureFonts,
-  MD3DarkTheme,
   MD3LightTheme,
   type MD3Theme,
 } from 'react-native-paper';
 
-import { brand } from './brand';
+import { brand, scouts } from './brand';
 
-export { brand, levelColors, type LevelId } from './brand';
+export { brand, levelColors, scouts, type LevelId } from './brand';
+export { logos, phaseArtwork, rumboArtwork } from './artwork';
+export * from './tokens';
 
 // The ASC documents use Futura LT Pro, a licensed font. Jost (SIL OFL) is a
 // free geometric typeface modeled on Futura. Each weight is its own family:
@@ -49,8 +50,10 @@ const fonts = configureFonts({
   },
 });
 
-// Material 3 roles mapped onto the ASC palette: institutional blue as primary,
-// purple as secondary (titles), lime as tertiary (highlights and banners).
+// Material 3 roles mapped onto the ASC palette, aligned with scout.org.co:
+// Comunidad blue as primary, purple as secondary (titles), yellow as the
+// highlight. Screens sit on a blue-tinted canvas and content goes on white
+// surfaces, as on the website, instead of white on white.
 const light: MD3Theme = {
   ...MD3LightTheme,
   fonts,
@@ -65,73 +68,54 @@ const light: MD3Theme = {
     onSecondary: '#FFFFFF',
     secondaryContainer: '#F2DAFF',
     onSecondaryContainer: '#2E0042',
-    tertiary: '#4C6B00',
+    tertiary: '#6B5300',
     onTertiary: '#FFFFFF',
-    tertiaryContainer: brand.lime,
-    onTertiaryContainer: '#141F00',
-    background: '#F7F9FF',
-    surface: '#F7F9FF',
-    surfaceVariant: '#E1E6F4',
-    onSurfaceVariant: '#44474F',
-    outline: '#74777F',
-    outlineVariant: '#C4C6D0',
+    tertiaryContainer: scouts.yellow,
+    onTertiaryContainer: scouts.onYellow,
+    background: scouts.canvas,
+    onBackground: '#151B2C',
+    surface: '#FFFFFF',
+    onSurface: '#151B2C',
+    surfaceVariant: '#D6DDEC',
+    onSurfaceVariant: '#434A5C',
+    outline: '#717A90',
+    outlineVariant: '#C6CEE0',
     elevation: {
       ...MD3LightTheme.colors.elevation,
-      level1: '#EEF1FB',
-      level2: '#E7EBF8',
-      level3: '#E0E5F5',
+      level0: 'transparent',
+      level1: '#FFFFFF',
+      level2: '#FFFFFF',
+      level3: '#F4F6FB',
+      level4: '#F1F4FA',
+      level5: '#EEF1F8',
     },
   },
 };
 
-const dark: MD3Theme = {
-  ...MD3DarkTheme,
-  fonts,
-  roundness: 3,
-  colors: {
-    ...MD3DarkTheme.colors,
-    primary: '#B6C4FF',
-    onPrimary: '#002780',
-    primaryContainer: brand.blue,
-    onPrimaryContainer: '#DCE1FF',
-    secondary: '#E3B6FF',
-    onSecondary: '#4A0069',
-    secondaryContainer: brand.purple,
-    onSecondaryContainer: '#F2DAFF',
-    tertiary: brand.lime,
-    onTertiary: '#253600',
-    tertiaryContainer: '#384F00',
-    onTertiaryContainer: '#C8F27A',
-    background: '#10131C',
-    surface: '#10131C',
-    surfaceVariant: '#44474F',
-    onSurfaceVariant: '#C4C6D0',
-    outline: '#8E9099',
-    outlineVariant: '#44474F',
-    elevation: {
-      ...MD3DarkTheme.colors.elevation,
-      level1: '#181C2A',
-      level2: '#1C2132',
-      level3: '#21273B',
-    },
-  },
-};
+// The app uses a single light theme on purpose: it does not follow the
+// device's dark mode (app.json sets userInterfaceStyle to "light").
+export const paperTheme: MD3Theme = light;
 
-export function getPaperTheme(isDark: boolean): MD3Theme {
-  return isDark ? dark : light;
-}
+/** Headers and tab bar in the website's purple; yellow marks the active item. */
+export const chrome = {
+  background: scouts.purple,
+  foreground: '#FFFFFF',
+  muted: 'rgba(255, 255, 255, 0.72)',
+  active: scouts.yellow,
+} as const;
 
 // Navigation must share Paper's colors; otherwise screens and components
 // disagree on background and text colors.
-export function getNavigationTheme(paper: MD3Theme, isDark: boolean): Theme {
-  const base = isDark ? DarkTheme : DefaultTheme;
+export const navigationTheme: Theme = (() => {
+  const base = DefaultTheme;
+  const paper = paperTheme;
   return {
     ...base,
     colors: {
       ...base.colors,
       primary: paper.colors.primary,
       background: paper.colors.background,
-      card: paper.colors.elevation.level2,
+      card: scouts.purple,
       text: paper.colors.onSurface,
       border: paper.colors.outlineVariant,
       notification: paper.colors.error,
@@ -143,4 +127,4 @@ export function getNavigationTheme(paper: MD3Theme, isDark: boolean): Theme {
       heavy: { fontFamily: fontFiles.Jost_700Bold, fontWeight: 'normal' },
     },
   };
-}
+})();

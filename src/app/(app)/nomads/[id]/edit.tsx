@@ -1,38 +1,23 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, Button, Divider, HelperText, Text } from 'react-native-paper';
+import { Button, HelperText, Surface, Text, useTheme } from 'react-native-paper';
 
 import { NomadForm } from '@/components/NomadForm';
-import { nomadRepository, type Nomad, type NomadInput } from '@/features/nomads';
+import { ScreenState } from '@/components/ScreenState';
+import { nomadRepository, useNomad, type NomadInput } from '@/features/nomads';
 import { getErrorMessage } from '@/lib/errors';
+import { formatDate } from '@/lib/format';
+import { radius, screenPadding, spacing } from '@/theme';
 
 export default function EditNomadScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [nomad, setNomad] = useState<Nomad | null>(null);
-  const [loading, setLoading] = useState(true);
+  const theme = useTheme();
+  const nomad = useNomad(id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    nomadRepository
-      .getById(id)
-      .then((result) => {
-        if (!cancelled) setNomad(result);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(getErrorMessage(e));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
-
-  const run = useCallback(async (action: () => Promise<void>) => {
+  async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
@@ -42,38 +27,34 @@ export default function EditNomadScreen() {
     } finally {
       setBusy(false);
     }
-  }, []);
-
-  async function handleUpdate(input: NomadInput) {
-    await run(async () => {
-      await nomadRepository.update(id, input);
-      router.back();
-    });
   }
 
-  function handleToggleStatus() {
-    if (!nomad) return;
-    if (nomad.status === 'retired') {
-      void run(async () => setNomad(await nomadRepository.reactivate(id)));
+  if (nomad.data === undefined) return <ScreenState kind="loading" />;
+  if (nomad.data === null) {
+    return <ScreenState kind="empty" title="Este Nómada ya no existe" actionLabel="Volver a la lista" onAction={() => router.dismissTo('/')} />;
+  }
+  const n = nomad.data;
+  const retired = n.status === 'retired';
+
+  function toggleStatus() {
+    if (retired) {
+      void run(() => nomadRepository.reactivate(id));
       return;
     }
     Alert.alert(
       'Retirar Nómada',
-      'El Nómada dejará de aparecer en la lista de activos. Su información se conserva y puede reactivarse.',
+      `${n.firstName} dejará de aparecer entre los activos. Su información se conserva y puede reactivarse.`,
       [
         { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Retirar',
-          onPress: () => void run(async () => setNomad(await nomadRepository.retire(id))),
-        },
+        { text: 'Retirar', onPress: () => void run(() => nomadRepository.retire(id)) },
       ],
     );
   }
 
-  function handleDelete() {
+  function remove() {
     Alert.alert(
-      'Eliminar Nómada',
-      'Se eliminará de forma permanente toda la información del Nómada, incluida su progresión. Esta acción no se puede deshacer.',
+      'Eliminar definitivamente',
+      `Se borrará toda la información de ${n.firstName} ${n.lastName}, incluida su progresión, en todos los dispositivos. No se puede deshacer.\n\nUsa esta opción cuando el Nómada o su acudiente pidan suprimir sus datos (Ley 1581 de 2012). Si solo dejó la comunidad, mejor retíralo.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -82,7 +63,6 @@ export default function EditNomadScreen() {
           onPress: () =>
             void run(async () => {
               await nomadRepository.remove(id);
-              // The profile screen below no longer exists: return to the list.
               router.dismissTo('/');
             }),
         },
@@ -90,57 +70,60 @@ export default function EditNomadScreen() {
     );
   }
 
-  if (loading) {
-    return <ActivityIndicator style={styles.loader} />;
-  }
-
-  if (!nomad) {
-    return (
-      <View style={styles.container}>
-        <Text>No se encontró el Nómada.</Text>
-        <HelperText type="error" visible={error !== null}>
-          {error}
-        </HelperText>
-      </View>
-    );
-  }
-
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      {nomad.status === 'retired' && nomad.retiredAt ? (
-        <Text variant="bodyMedium" style={styles.status}>
-          Retirado el {new Date(nomad.retiredAt).toLocaleDateString('es-CO')}
-        </Text>
-      ) : null}
-
       <NomadForm
-        initialValues={{ firstName: nomad.firstName, lastName: nomad.lastName }}
+        initialValues={{ firstName: n.firstName, lastName: n.lastName }}
         submitLabel="Guardar cambios"
-        onSubmit={handleUpdate}
+        onSubmit={(input: NomadInput) =>
+          run(async () => {
+            await nomadRepository.update(id, input);
+            router.back();
+          })
+        }
       />
-
       <HelperText type="error" visible={error !== null}>
         {error}
       </HelperText>
 
-      <Divider style={styles.divider} />
+      <Surface style={styles.section} elevation={1}>
+        <Text variant="titleSmall">{retired ? 'Nómada retirado' : 'Estado'}</Text>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          {retired
+            ? `Retirado el ${formatDate(n.retiredAt ?? n.updatedAt)}. Puedes reactivarlo si vuelve a la comunidad.`
+            : 'Retíralo cuando deje la comunidad. Su historial se conserva.'}
+        </Text>
+        <Button mode="outlined" onPress={toggleStatus} disabled={busy} style={styles.button}>
+          {retired ? 'Reactivar' : 'Retirar'}
+        </Button>
+      </Surface>
 
-      <View style={styles.actions}>
-        <Button mode="outlined" onPress={handleToggleStatus} disabled={busy}>
-          {nomad.status === 'retired' ? 'Reactivar' : 'Retirar'}
-        </Button>
-        <Button mode="text" textColor="#B3261E" onPress={handleDelete} disabled={busy}>
-          Eliminar definitivamente
-        </Button>
-      </View>
+      <Surface style={[styles.section, { borderColor: theme.colors.error, borderWidth: 1 }]} elevation={0}>
+        <Text variant="titleSmall" style={{ color: theme.colors.error }}>
+          Eliminar datos
+        </Text>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          Borra al Nómada y toda su progresión de forma permanente.
+        </Text>
+        <View>
+          <Button
+            mode="contained"
+            buttonColor={theme.colors.error}
+            textColor={theme.colors.onError}
+            onPress={remove}
+            disabled={busy}
+            style={styles.button}
+          >
+            Eliminar definitivamente
+          </Button>
+        </View>
+      </Surface>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 16 },
-  loader: { marginTop: 32 },
-  status: { marginBottom: 12, opacity: 0.7 },
-  divider: { marginVertical: 16 },
-  actions: { gap: 8 },
+  container: { padding: screenPadding, gap: spacing.md, paddingBottom: spacing.xxl },
+  section: { padding: spacing.md, borderRadius: radius.lg, gap: spacing.xs },
+  button: { marginTop: spacing.sm, alignSelf: 'flex-start' },
 });
